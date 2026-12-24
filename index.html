@@ -161,6 +161,17 @@
     text-shadow: 0 3px 0 #0b3d1e, 0 0 18px rgba(0,0,0,.6); animation: cel-pop .55s .12s cubic-bezier(.2,1.6,.4,1) both; }
   .celebrate small { font-size: 17px; font-weight: 700; color: #C9F5D6; text-shadow: 0 2px 6px #000; animation: cel-pop .5s .2s both; }
   .board.glow { animation: cel-glow 1s ease; }
+  .celebrate.fail { background: rgba(40, 8, 10, .6); }
+  .celebrate.fail .ring { background: var(--red); box-shadow: 0 0 0 7px rgba(255,255,255,.9), 0 0 40px rgba(229,38,45,.9); }
+  .celebrate.fail b { text-shadow: 0 3px 0 #5a0d10, 0 0 18px rgba(0,0,0,.6); }
+  .celebrate.fail small { color: #FFC9CB; }
+  .celebrate.done { background: rgba(20, 18, 10, .55); }
+  .celebrate.done .ring { background: #3A3528; box-shadow: 0 0 0 7px var(--gold), 0 0 30px rgba(245,183,0,.5); }
+  .celebrate.done b { text-shadow: 0 3px 0 #3d2e00, 0 0 18px rgba(0,0,0,.6); }
+  .celebrate.done small { color: var(--gold-light); }
+  .celebrate .ring .ico { font-size: 62px; line-height: 1; animation: cel-pop .5s .2s both; }
+  .board.glow-fail { animation: cel-glow-fail 1s ease; }
+  @keyframes cel-glow-fail { 0%, 100% { box-shadow: none; } 30% { box-shadow: 0 0 0 4px var(--red), 0 0 34px var(--red); } }
   @keyframes cel-pop { from { transform: scale(.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
   @keyframes cel-draw { to { stroke-dashoffset: 0; } }
   @keyframes cel-fade { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
@@ -274,18 +285,21 @@ function saveProgress() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(pr
 // Made with the Web Audio API: no sound files, so no license questions.
 let audio = null;
 // Big success feedback: green check + text over the board, glow, sound, short vibration, scroll to the buttons
-function celebrate(boardId, title, sub, scrollTo) {
+function celebrate(boardId, title, sub, scrollTo, kind = "win") {   // kind: win | fail (time out) | done (finished in practice)
   const bd = document.getElementById(boardId); if (!bd) return;
   document.querySelectorAll(".celebrate").forEach(e => e.remove());
   const r = bd.getBoundingClientRect(), o = document.createElement("div");
-  o.className = "celebrate";
+  o.className = "celebrate" + (kind === "win" ? "" : " " + kind);
   Object.assign(o.style, { left: (r.left + scrollX) + "px", top: (r.top + scrollY) + "px", width: r.width + "px", height: r.height + "px" });
-  o.innerHTML = `<div class="ring"><svg viewBox="0 0 40 40"><path d="M9 21 l8 8 l15 -17" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}`;
+  const icon = kind === "fail" ? `<span class="ico">⏱️</span>` : kind === "done" ? `<span class="ico">🏁</span>`
+    : `<svg viewBox="0 0 40 40"><path d="M9 21 l8 8 l15 -17" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  o.innerHTML = `<div class="ring">${icon}</div><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}`;
   document.body.appendChild(o);
   setTimeout(() => o.remove(), 1950);
-  bd.classList.remove("glow"); void bd.offsetWidth; bd.classList.add("glow");
-  sfx("success");
-  if (!progress.muted && navigator.vibrate) navigator.vibrate([60, 40, 90]);
+  const gl = kind === "fail" ? "glow-fail" : "glow";
+  bd.classList.remove("glow", "glow-fail"); void bd.offsetWidth; if (kind !== "done") bd.classList.add(gl);
+  sfx(kind === "win" ? "success" : kind === "fail" ? "timeout" : "done");
+  if (kind !== "done" && !progress.muted && navigator.vibrate) navigator.vibrate(kind === "fail" ? [180] : [60, 40, 90]);
   const t = document.getElementById(scrollTo);
   if (t) setTimeout(() => { const b = t.getBoundingClientRect(); if (b.bottom > innerHeight) t.scrollIntoView({ behavior: "smooth", block: "end" }); }, 900);
 }
@@ -313,6 +327,8 @@ function sfx(kind) {
   if (kind === "wrong")   { tone("sawtooth", 150, 110, 0.2, 0.12); }
   if (kind === "boom")    { noise(0.5, 1.0, 600); tone("sine", 120, 32, 0.8, 0.7); }
   if (kind === "solved")  { tone("triangle", 392, 392, 0.12, 0.15); tone("triangle", 523, 523, 0.2, 0.15, 0.11); }
+  if (kind === "timeout") { tone("triangle", 392, 380, 0.22, 0.2); tone("triangle", 311, 233, 0.5, 0.2, 0.2); tone("sine", 155, 110, 0.5, 0.12, 0.2); }
+  if (kind === "done")    { tone("sine", 660, 660, 0.09, 0.12); tone("sine", 880, 880, 0.14, 0.08, 0.07); }
   if (kind === "success") {   // rising C-E-G-C arpeggio + soft sparkle (after the mate boom too)
     const d0 = 0.12;
     [523, 659, 784, 1047].forEach((f, i) => { tone("triangle", f, f, i === 3 ? 0.45 : 0.16, 0.2, d0 + i * 0.09); tone("sine", f * 2, f * 2, 0.12, 0.04, d0 + i * 0.09); });
@@ -597,8 +613,9 @@ function loadPuzzle(i) {
 }
 
 function fail(text) {
-  stopClock(); pState = "practice"; pClean = false; streak = 0; results[pi] = "r"; sfx("wrong"); pDraw();
+  stopClock(); pState = "practice"; pClean = false; streak = 0; results[pi] = "r"; pDraw();
   pMsg("bad", `${text}<span class="prompt">Saatsiz çözmeye devam edebilirsin. 👁 Çözüm sadece sıradaki hamleyi gösterir.</span>`);
+  celebrate("pboard", "SÜRE BİTTİ!", "Saatsiz devam et ya da Sonraki ▶", "pz-next", "fail");
 }
 
 const canPlay = () => pState === "solving" || pState === "practice";
@@ -641,6 +658,7 @@ function win() {
     results[pi] = results[pi] || "r";
     pDraw();
     pMsg("", `<span class="move">${finalSan}</span>Bulmaca bitti.<span class="prompt">Sonraki ▶ ile devam et.</span>`);
+    celebrate("pboard", "BULMACA BİTTİ", "Sonraki ▶ ile devam et", "pz-next", "done");
     return;
   }
   solved++;
