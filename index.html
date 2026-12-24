@@ -147,6 +147,24 @@
   .source { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
   .source a { color: var(--gold); }
   footer { margin-top: 24px; font-size: 11px; color: #5C5C66; line-height: 1.5; }
+
+  /* Success overlay on top of the board (puzzle solved / trap finished) */
+  .celebrate { position: absolute; z-index: 50; pointer-events: none; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px; border-radius: 6px;
+    background: rgba(10, 30, 18, .55); animation: cel-fade 1.9s ease forwards; }
+  .celebrate .ring { width: 118px; height: 118px; border-radius: 50%; background: var(--green);
+    box-shadow: 0 0 0 7px rgba(255,255,255,.9), 0 0 40px rgba(63,191,107,.9);
+    display: flex; align-items: center; justify-content: center; animation: cel-pop .55s cubic-bezier(.2,1.6,.4,1) both; }
+  .celebrate .ring svg { width: 70px; height: 70px; }
+  .celebrate .ring path { stroke-dasharray: 60; stroke-dashoffset: 60; animation: cel-draw .35s .25s ease-out forwards; }
+  .celebrate b { font-family: "Anton", sans-serif; font-size: 44px; letter-spacing: 1px; color: #fff;
+    text-shadow: 0 3px 0 #0b3d1e, 0 0 18px rgba(0,0,0,.6); animation: cel-pop .55s .12s cubic-bezier(.2,1.6,.4,1) both; }
+  .celebrate small { font-size: 17px; font-weight: 700; color: #C9F5D6; text-shadow: 0 2px 6px #000; animation: cel-pop .5s .2s both; }
+  .board.glow { animation: cel-glow 1s ease; }
+  @keyframes cel-pop { from { transform: scale(.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  @keyframes cel-draw { to { stroke-dashoffset: 0; } }
+  @keyframes cel-fade { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
+  @keyframes cel-glow { 0%, 100% { box-shadow: none; } 30% { box-shadow: 0 0 0 4px var(--green), 0 0 34px var(--green); } }
 </style>
 </head>
 <body>
@@ -255,6 +273,22 @@ function saveProgress() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(pr
 // ===================== SOUND =====================
 // Made with the Web Audio API: no sound files, so no license questions.
 let audio = null;
+// Big success feedback: green check + text over the board, glow, sound, short vibration, scroll to the buttons
+function celebrate(boardId, title, sub, scrollTo) {
+  const bd = document.getElementById(boardId); if (!bd) return;
+  document.querySelectorAll(".celebrate").forEach(e => e.remove());
+  const r = bd.getBoundingClientRect(), o = document.createElement("div");
+  o.className = "celebrate";
+  Object.assign(o.style, { left: (r.left + scrollX) + "px", top: (r.top + scrollY) + "px", width: r.width + "px", height: r.height + "px" });
+  o.innerHTML = `<div class="ring"><svg viewBox="0 0 40 40"><path d="M9 21 l8 8 l15 -17" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}`;
+  document.body.appendChild(o);
+  setTimeout(() => o.remove(), 1950);
+  bd.classList.remove("glow"); void bd.offsetWidth; bd.classList.add("glow");
+  sfx("success");
+  if (!progress.muted && navigator.vibrate) navigator.vibrate([60, 40, 90]);
+  const t = document.getElementById(scrollTo);
+  if (t) setTimeout(() => { const b = t.getBoundingClientRect(); if (b.bottom > innerHeight) t.scrollIntoView({ behavior: "smooth", block: "end" }); }, 900);
+}
 function sfx(kind) {
   if (progress.muted) return;
   try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); } catch { return; }
@@ -279,6 +313,10 @@ function sfx(kind) {
   if (kind === "wrong")   { tone("sawtooth", 150, 110, 0.2, 0.12); }
   if (kind === "boom")    { noise(0.5, 1.0, 600); tone("sine", 120, 32, 0.8, 0.7); }
   if (kind === "solved")  { tone("triangle", 392, 392, 0.12, 0.15); tone("triangle", 523, 523, 0.2, 0.15, 0.11); }
+  if (kind === "success") {   // rising C-E-G-C arpeggio + soft sparkle (after the mate boom too)
+    const d0 = 0.12;
+    [523, 659, 784, 1047].forEach((f, i) => { tone("triangle", f, f, i === 3 ? 0.45 : 0.16, 0.2, d0 + i * 0.09); tone("sine", f * 2, f * 2, 0.12, 0.04, d0 + i * 0.09); });
+  }
 }
 const playSan = san => sfx(san.includes("#") ? "boom" : san.includes("+") ? "check" : san.includes("x") ? "capture" : "move");
 
@@ -372,6 +410,7 @@ function step() {
     const extra = master ? `Hiç hata yapmadan! 🏆 "${trap.ad.replace(" Tuzağı", "")} Ustası" rozetini kazandın.`
                 : mistakes === 0 ? "Hiç hata yapmadan! (Rozet için En baştan oyna.)" : `${mistakes} yanlış deneme.`;
     drawMessage("win", `🎉 Tuzağı çözdün! ${extra}`);
+    celebrate("board", master ? "USTA! 🏆" : "TUZAK TAMAM!", mistakes === 0 ? "Hiç hata yok" : `${mistakes} yanlış deneme`, "reset");
     return;
   }
   if (isUserTurn()) {
@@ -611,11 +650,12 @@ function win() {
   if (progress.puzzles[P().id] !== "temiz") progress.puzzles[P().id] = pClean ? "temiz" : "cozuldu";
   progress.bestStreak = Math.max(progress.bestStreak, streak);
   saveProgress();
-  if (!finalSan.includes("#")) sfx("solved");
+
   pDraw();
   const last = finalSan;
   pMsg("win", `<span class="move">${last}</span>${pClean ? "Kusursuz! 🔥" : "Çözdün!"}` +
               `<span class="prompt">🎉 ${Math.max(1, P().sure - pTime)} saniyede çözdün. Sonraki ▶</span>`);
+  celebrate("pboard", pClean ? "KUSURSUZ! 🔥" : "ÇÖZÜLDÜ!", `${Math.max(1, P().sure - pTime)} saniyede`, "pz-next");
 }
 
 // "Çözüm" plays only the next correct move; the user continues from there.
